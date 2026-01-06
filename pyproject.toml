@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "forensics-agent"
+version = "0.1.0"
+description = "Ransomware and intrusion forensics agent: evidence intake, timeline, root cause, exfiltration, IOCs, report"
+requires-python = ">=3.11"
+dependencies = ["python-docx>=1.1"]
+
+[project.optional-dependencies]
+evtx = ["evtx>=0.8"]
+agent = ["anthropic"]
+dev = ["pytest", "stix2"]
+all = ["evtx>=0.8", "anthropic"]
+
+[project.scripts]
+forensics-agent = "forensics_agent.cli:main"
+
+[tool.setuptools]
+packages = ["forensics_agent"]
