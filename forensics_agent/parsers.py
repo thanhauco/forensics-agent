@@ -156,3 +156,83 @@ def windows(path, item):
     else:
         for n, doc in enumerate(_json_records(path), 1):
             yield _windows_event(doc, item, n, json.dumps(doc))
+
+
+# --- Linux and ESXi ------------------------------------------------------------
+SYSLOG = re.compile(r"^(?:<\d+>)?(?P<ts>[A-Z][a-z]{2}\s+\d+ \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\S+)\s+(?P<rest>.*)$")
+PROC = re.compile(r"(?P<proc>[\w.\-/()]+)\[(?P<pid>\d+)\]:\s*(?P<msg>.*)$")
+ACCEPT = re.compile(r"Accepted (?P<how>\S+) for (?P<user>\S+) from (?P<ip>\S+)")
+FAIL = re.compile(r"(?:Failed \S+ for (?:invalid user )?|authentication failure for )(?P<user>\S+) from (?P<ip>\S+)")
+SUDO = re.compile(r"(?P<user>\S+) : .*?COMMAND=(?P<cmd>.*)$")
+SHELL = re.compile(r"^\[(?P<user>[^\]]+)\]:\s*(?P<cmd>.*)$")
+ESXI_LOGIN = re.compile(r"User (?P<user>\S+)@(?P<ip>[\d.]+) logged in")
+
+
+def syslog(path, item):
+    tz, kind = parse_tz(item["tz"]), item["kind"]
+    year, last = item.get("year"), None
+    with _open(path) as f:
+        for n, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            m = SYSLOG.match(line)
+            if not m:
+                continue
+            if m["ts"][0].isdigit():
+                ts = iso(m["ts"], tz)
+            else:
+                if not year:
+                    raise SystemExit(f"{item['name']} has no year in its timestamps. Set the year for this item.")
+                dt = datetime.strptime(f"{year} {re.sub(' +', ' ', m['ts'])}", "%Y %b %d %H:%M:%S")
+                if last and dt < last - timedelta(days=180):   # log runs over New Year
+                    year += 1
+                    dt = dt.replace(year=year)
+                last = dt
+                ts = utc(dt.replace(tzinfo=tz))
+            p = PROC.search(m["rest"])
+            proc, msg = (p["proc"], p["msg"]) if p else ("", m["rest"])
+            e = Event(ts=ts, host=item["host"], kind=kind, type="syslog", evidence=item["id"], record=n,
+                      process=proc, message=msg, raw=line)
+            if a := ACCEPT.search(msg):
+                e.type, e.user, e.src_ip, e.extra = "auth_success", a["user"], clean_ip(a["ip"]), {"method": a["how"]}
+            elif a := FAIL.search(msg):
+                e.type, e.user, e.src_ip = "auth_failure", a["user"], clean_ip(a["ip"])
+            elif a := ESXI_LOGIN.search(msg):
+                e.type, e.user, e.src_ip = "auth_success", a["user"], clean_ip(a["ip"])
+            elif a := SUDO.search(msg):
+                e.type, e.user, e.command = "process", a["user"], a["cmd"]
+            elif "shell" in proc.lower() and (a := SHELL.match(msg)):
+                e.type, e.user, e.command = "process", a["user"], a["cmd"]
+            elif re.search(r"SSH.{0,30}(enabled|has been started)", msg, re.I):
+                e.type = "ssh_enabled"
+            elif re.search(r"new user: name=", msg):
+                e.type, e.user = "account_created", re.search(r"name=([^,\s]+)", msg)[1]
+            yield e.finish()
+
+
+# --- Firewall (FortiGate key=value) ----------------------------------------------
+KV = re.compile(r'([\w\-]+)=("(?:[^"\\]|\\.)*"|\S+)')
+
+
+def fortigate(path, item):
+    default = parse_tz(item["tz"])
+    with _open(path) as f:
+        for n, line in enumerate(f, 1):
+            d = {k: v.strip('"') for k, v in KV.findall(line)}
+            if "date" not in d or "time" not in d:
+                continue
+            ts = iso(f"{d['date']}T{d['time']}", parse_tz(d["tz"]) if "tz" in d else default)
+            action, sub, etype = d.get("action", ""), d.get("subtype", ""), "firewall_event"
+            if d.get("type") == "traffic":
+                etype = "network"
+            elif sub == "vpn" and action == "tunnel-up":
+                etype = "auth_success"
+            elif sub == "vpn" and action == "ssl-login-fail":
+                etype = "auth_failure"
+            elif d.get("type") == "event" and action in ("Add", "Edit", "Delete"):
+                etype = "firewall_config"
+            yield Event(
+                ts=ts, host=d.get("devname") or item["host"], kind="firewall", type=etype, evidence=item["id"], record=n,
+                user=d.get("user", ""), src_ip=clean_ip(d.get("remip") or d.get("srcip")),
+                dst_ip=clean_ip(d.get("dstip")), code=d.get("logid", ""), bytes_out=int(d.get("sentbyte") or 0),
+                message=" ".join(x for x in (d.get("logdesc"), d.get("msg"), action, d.get("app"), d.get("hostname")) if x),
+                raw=line.rstrip("\n"), extra=d).finish()
