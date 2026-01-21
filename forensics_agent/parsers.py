@@ -5,6 +5,7 @@ statement in the report can be traced back to the original artefact.
 """
 from __future__ import annotations
 
+import csv
 import gzip
 import hashlib
 import json
@@ -236,3 +237,86 @@ def fortigate(path, item):
                 dst_ip=clean_ip(d.get("dstip")), code=d.get("logid", ""), bytes_out=int(d.get("sentbyte") or 0),
                 message=" ".join(x for x in (d.get("logdesc"), d.get("msg"), action, d.get("app"), d.get("hostname")) if x),
                 raw=line.rstrip("\n"), extra=d).finish()
+
+
+# --- Cloud -----------------------------------------------------------------------
+def cloudtrail(path, item):
+    for n, d in enumerate(_json_records(path, "Records"), 1):
+        ident, name = d.get("userIdentity") or {}, d.get("eventName", "")
+        user = ident.get("userName") or (ident.get("sessionContext") or {}).get("sessionIssuer", {}).get("userName") \
+            or ident.get("arn", "")
+        failed, etype = d.get("errorCode"), "cloud_api"
+        if name == "ConsoleLogin":
+            ok = (d.get("responseElements") or {}).get("ConsoleLogin") == "Success"
+            etype = "auth_success" if ok else "auth_failure"
+        add = d.get("additionalEventData") or {}
+        yield Event(
+            ts=iso(d["eventTime"]), host=item["host"], kind="aws", type=etype, evidence=item["id"], record=n, user=user,
+            src_ip=clean_ip(d.get("sourceIPAddress")), code=name,
+            bytes_out=int(add.get("bytesTransferredOut") or 0) if name == "GetObject" else 0,
+            message=f"{name}{' FAILED ' + failed if failed else ''} "
+                    f"{json.dumps(d.get('requestParameters') or {})[:600]}",
+            raw=json.dumps(d),
+            extra={"error": failed or "", "key": ident.get("accessKeyId", ""), "agent": d.get("userAgent", ""),
+                   "mfa": add.get("MFAUsed", ""), "bucket": (d.get("requestParameters") or {}).get("bucketName", "")},
+        ).finish()
+
+
+def entra_signin(path, item):
+    for n, d in enumerate(_json_records(path, "value"), 1):
+        err = (d.get("status") or {}).get("errorCode", 0)
+        yield Event(
+            ts=iso(d["createdDateTime"]), host=item["host"], kind="entra", evidence=item["id"], record=n,
+            type="auth_failure" if err else "auth_success", user=d.get("userPrincipalName", ""),
+            src_ip=clean_ip(d.get("ipAddress")), code=str(err),
+            message=f"Sign-in to {d.get('appDisplayName', '')} ({d.get('authenticationRequirement', '')}) "
+                    f"{(d.get('status') or {}).get('failureReason', '')}",
+            raw=json.dumps(d), extra={"mfa": d.get("authenticationRequirement", "")}).finish()
+
+
+def azure_activity(path, item):
+    for n, d in enumerate(_json_records(path, "value", "records"), 1):
+        op = d.get("operationName") or ""
+        op = op.get("value", "") if isinstance(op, dict) else op
+        http = d.get("httpRequest") or {}
+        yield Event(
+            ts=iso(d.get("eventTimestamp") or d["time"]), host=item["host"], kind="azure", type="cloud_api",
+            evidence=item["id"], record=n, user=d.get("caller") or "",
+            src_ip=clean_ip(d.get("callerIpAddress") or http.get("clientIpAddress")), code=op,
+            message=f"{op} {d.get('resourceId', '')}", raw=json.dumps(d)).finish()
+
+
+def m365_audit(path, item):
+    for n, d in enumerate(_json_records(path, "value"), 1):
+        if isinstance(d.get("AuditData"), str):
+            d = json.loads(d["AuditData"])
+        yield Event(
+            ts=iso(d["CreationTime"]), host=item["host"], kind="m365", type="cloud_api", evidence=item["id"], record=n,
+            user=d.get("UserId", ""), src_ip=clean_ip(d.get("ClientIP") or d.get("ClientIPAddress")),
+            code=d.get("Operation", ""), message=f"{d.get('Operation')} {d.get('ObjectId', '')} "
+                                                 f"{json.dumps(d.get('Parameters') or [])[:600]}",
+            raw=json.dumps(d)).finish()
+
+
+# --- Disk timeline exported from Plaso / Timesketch ---------------------------------
+def timeline(path, item):
+    """CSV or JSONL with datetime, timestamp_desc and message columns."""
+    if ".csv" in path.name.lower():
+        with _open(path) as f:
+            rows = list(csv.DictReader(f))
+    else:
+        rows = _json_records(path)
+    for n, d in enumerate(rows, 1):
+        yield Event(
+            ts=iso(d["datetime"], parse_tz(item["tz"])), host=d.get("hostname") or item["host"], kind="disk",
+            type="disk_artifact", evidence=item["id"], record=n, user=d.get("username") or "",
+            process=d.get("filename") or "", code=d.get("data_type") or "",
+            message=f"[{d.get('timestamp_desc', '')}] {d.get('message', '')}"[:1500],
+            raw=json.dumps(d), extra={"sha256": d.get("sha256_hash") or ""}).finish()
+
+
+PARSERS = {"windows": windows, "linux": syslog, "esxi": syslog, "fortigate": fortigate, "cloudtrail": cloudtrail,
+           "entra_signin": entra_signin, "azure_activity": azure_activity, "m365_audit": m365_audit,
+           "timeline": timeline}
+# Kept, hashed and listed in the report, but not parsed into events.
+STORE_ONLY = ("disk_image", "memory_image", "other")
