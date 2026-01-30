@@ -9,6 +9,9 @@ import base64
 import re
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta
+
+from .net import is_external
 from .parsers import Event
 
 ORDER = ["Initial Access", "Execution", "Persistence", "Privilege Escalation", "Defense Impairment", "Stealth",
@@ -177,6 +180,52 @@ def detect(events: list[Event], case) -> list[Finding]:
                 meta = (meta[0] + "-denied", meta[1] + ": attempted but denied", *meta[2:4], "medium")
             groups[(meta, e.host)].append(e)
     out += [_finding(meta, evs) for (meta, _), evs in groups.items()]
+
+    # Password guessing: many failures from one source, and whether it then got in.
+    fails, wins = defaultdict(list), defaultdict(list)
+    for e in events:
+        if e.src_ip and e.type == "auth_failure":
+            fails[(e.src_ip, e.host)].append(e)
+        elif e.src_ip and e.type == "auth_success":
+            wins[(e.src_ip, e.host)].append(e)
+    for (ip, host), fs in fails.items():
+        if len(fs) < 10:
+            continue
+        users = {f.user for f in fs}
+        spray = len(users) >= 5 and len(fs) / len(users) < 10
+        tech, name = ("T1110.003", "Password spraying") if spray else ("T1110", "Password guessing")
+        after = [w for w in wins[(ip, host)] if timedelta(0) <= ts(w) - ts(fs[0]) <= timedelta(days=1)]
+        out.append(_finding(
+            ("guessing-success" if after else "guessing", f"{name}{' followed by a successful login' if after else ', no success seen'}",
+             "Credential Access", tech, "high" if after else "low"), fs + after[:1],
+            f"{len(fs)} failures across {len(users)} account(s) from {ip}"
+            + (f", then a login as {after[0].user} at {after[0].ts}" if after else "")))
+
+    # Interactive access between internal machines by accounts also seen in high-severity findings.
+    bad_users = {u.lower() for f in out if f.severity == "high" for u in f.users} - {"system", "local service", "network service"}
+    # Only after trouble starts, so an administrator's routine logins are not drawn into the timeline.
+    onset = min((f.first for f in out if f.severity == "high"), default="9")
+    lateral = defaultdict(list)
+    for e in events:
+        if e.type != "auth_success" or e.ts < onset or not e.src_ip or is_external(e.src_ip, case) or e.user.lower() not in bad_users:
+            continue
+        if e.kind in ("linux", "esxi"):
+            lateral[("T1021.004", "SSH or host login between internal systems", e.host)].append(e)
+        elif e.kind == "windows" and (e.extra.get("LogonType") == "10" or e.code == "21"):
+            lateral[("T1021.001", "Remote Desktop between internal systems", e.host)].append(e)
+    out += [_finding((f"lateral-{t}", title, "Lateral Movement", t, "medium"), evs,
+                     f"{len(evs)} login(s) from {', '.join(sorted({e.src_ip for e in evs}))}")
+            for (t, title, _), evs in lateral.items()]
+
+    # Kerberoasting: one account asking for many RC4 service tickets quickly.
+    tgs = defaultdict(list)
+    for e in events:
+        if e.type == "kerberos_tgs" and e.extra.get("TicketEncryptionType", "").lower() == "0x17":
+            tgs[e.user].append(e)
+    for user, evs in tgs.items():
+        if len({e.extra.get("ServiceName") for e in evs}) >= 5:
+            out.append(_finding(("kerberoast", "Many RC4 service tickets requested", "Credential Access",
+                                 "T1558.003", "high"), evs, f"{len(evs)} RC4 tickets requested by {user}"))
 
     out.sort(key=lambda f: (f.first, ORDER.index(f.tactic)))
     for i, f in enumerate(out, 1):
