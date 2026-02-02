@@ -1,6 +1,11 @@
 """Entry point, exfiltration, coverage gaps and IOCs."""
 from __future__ import annotations
 
+import csv
+import io
+import json
+import re
+import uuid
 from collections import defaultdict
 from datetime import timedelta
 
@@ -158,3 +163,137 @@ def gaps(events: list[Event], findings: list[Finding], coverage: list[dict], cas
     if stored:
         out.append("Held but not examined by this tool: " + ", ".join(f"{e['id']} {e['name']}" for e in stored) + ".")
     return out
+
+
+# --- IOCs -------------------------------------------------------------------------
+HASH = re.compile(r"\b(?:[a-f0-9]{64}|[a-f0-9]{40}|[a-f0-9]{32})\b", re.I)
+URL = re.compile(r"\bhttps?://[^\s'\"<>)]+", re.I)
+DROPPED = re.compile(r"(?:[A-Z]:\\(?:Users\\Public|Windows\\Temp|ProgramData|Temp|PerfLogs)\\[^\s\"',;]+"
+                     r"|/(?:tmp|scratch|var/tmp|dev/shm)/[^\s\"',;]+)", re.I)
+
+
+def iocs(events: list[Event], findings: list[Finding], exfil: dict, case) -> list[dict]:
+    """Indicators drawn only from events tied to a finding or a suspected transfer."""
+    found: dict[tuple, dict] = {}
+    by_id = {e.id: e for e in events}
+
+    def add(kind, value, e, source, note):
+        r = found.setdefault((kind, value.lower()), {"type": kind, "value": value, "first": e.ts, "last": e.ts,
+                                                     "sources": set(), "events": [], "note": note})
+        r["first"], r["last"] = min(r["first"], e.ts), max(r["last"], e.ts)
+        r["sources"].add(source)
+        if len(r["events"]) < 5 and e.id not in r["events"]:
+            r["events"].append(e.id)
+
+    from .detections import decode_powershell
+    for f in findings:
+        if f.severity == "low" and f.rule != "guessing":
+            continue
+        for e in (by_id[i] for i in f.events):
+            for ip in (e.src_ip, e.dst_ip):
+                if ip and is_external(ip, case) and not known_good(ip, case):
+                    add("ip", ip, e, f.id, f.title)
+            if f.rule == "guessing":
+                continue
+            text = f"{e.command} {decode_powershell(e.command)} {e.process} {e.message}"
+            for v in URL.findall(text):
+                add("url", v.rstrip(".,;"), e, f.id, f.title)
+            for v in DROPPED.findall(text):
+                add("file", v.rstrip(".,;)"), e, f.id, f.title)
+            for v in HASH.findall(f"{text} {e.extra.get('sha256', '')} {e.extra.get('Hashes', '')}"):
+                add("hash", v.lower(), e, f.id, f.title)
+            if key := (json.loads(e.raw).get("responseElements") or {}).get("accessKey", {}).get("accessKeyId") \
+                    if e.kind == "aws" and e.code == "CreateAccessKey" else "":
+                add("cloud_key", key, e, f.id, f.title)
+            if f.rule == "account-created" and e.kind == "windows":
+                add("account", e.extra.get("TargetUserName") or e.user, e, f.id, f.title)
+            elif f.rule == "account-created":
+                add("account", e.user, e, f.id, f.title)
+            if f.severity == "high" and e.type != "auth_failure" and e.user and e.user.lower() not in GENERIC and "$" not in e.user:
+                add("used_account", e.user, e, f.id, "Existing account used in attacker activity")
+    # Keys used from an attacker address, even in calls no rule matched.
+    bad = {r["value"] for (k, _), r in found.items() if k == "ip"
+           and not r["sources"] <= {f.id for f in findings if f.rule == "guessing"}}
+    for e in events:
+        if e.kind == "aws" and e.src_ip in bad and e.extra.get("key"):
+            add("cloud_key", e.extra["key"], e, "cloud", "Access key used from an attacker address")
+    for r in list(found.values()):      # an account the attacker made is not also a compromised one
+        if r["type"] == "account":
+            found.pop(("used_account", r["value"].lower()), None)
+    for t in exfil["transfers"]:
+        for i in t["events"]:
+            add("ip", t["to"], by_id[i], "exfil", "Destination of a suspected data transfer")
+    rows = []
+    for r in found.values():
+        only_noise = r["sources"] <= {f.id for f in findings if f.rule == "guessing"}
+        r["sources"] = sorted(r["sources"])
+        r["confidence"] = "low" if only_noise else "high" if r["type"] in ("hash", "cloud_key") or len(r["sources"]) > 1 \
+            else "medium"
+        r["action"] = {"ip": "Block and hunt; check first for shared hosting", "url": "Block and hunt",
+                       "file": "Hunt on all hosts", "hash": "Block on endpoints and hunt",
+                       "account": "Disable and review use",
+                       "used_account": "Reset credentials, end sessions, review use", "cloud_key": "Deactivate and review use"}[r["type"]]
+        rows.append(r)
+    rank = {"high": 0, "medium": 1, "low": 2}
+    return sorted(rows, key=lambda r: (rank[r["confidence"]], r["type"], r["first"]))
+
+
+def defang(v: str) -> str:
+    return re.sub(r"^http", "hxxp", v, flags=re.I).replace(".", "[.]")
+
+
+def iocs_csv(rows: list[dict]) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["type", "value", "confidence", "first_seen_utc", "last_seen_utc", "action", "note", "findings", "events"])
+    for r in rows:
+        cells = [r["type"], r["value"], r["confidence"], r["first"], r["last"], r["action"], r["note"],
+                 " ".join(r["sources"]), " ".join(r["events"])]
+        # Values come from attacker-controlled logs; stop spreadsheets reading them as formulas.
+        w.writerow(["'" + c if c[:1] in "=+-@\t" and c else c for c in cells])
+    return buf.getvalue()
+
+
+def iocs_stix(rows: list[dict], case) -> dict:
+    ns = uuid.uuid5(uuid.NAMESPACE_URL, "forensics-agent/" + case.meta["case_id"])
+    created = case.meta["created"].replace("Z", ".000Z")
+    ident = f"identity--{uuid.uuid5(ns, 'analyst')}"
+    objs = [{"type": "identity", "spec_version": "2.1", "id": ident, "created": created, "modified": created,
+             "name": case.meta["analyst"], "identity_class": "individual"}]
+    for r in rows:
+        v = r["value"].replace("\\", "\\\\").replace("'", "\\'")
+        if r["type"] == "ip":
+            pat = f"[ipv{6 if ':' in v else 4}-addr:value = '{v}']"
+        elif r["type"] == "url":
+            pat = f"[url:value = '{v}']"
+        elif r["type"] == "hash":
+            pat = f"[file:hashes.'{ {32: 'MD5', 40: 'SHA-1', 64: 'SHA-256'}[len(v)] }' = '{v}']"
+        elif r["type"] == "file":
+            pat = f"[file:name = '{re.split(r'[/]|\\\\\\\\', v)[-1]}']"
+        elif r["type"] in ("account", "used_account"):
+            pat = f"[user-account:account_login = '{v}']"
+        else:
+            pat = f"[user-account:user_id = '{v}']"
+        objs.append({"type": "indicator", "spec_version": "2.1", "id": f"indicator--{uuid.uuid5(ns, r['type'] + v)}",
+                     "created": created, "modified": created, "created_by_ref": ident, "name": f"{r['type']}: {r['value']}",
+                     "description": r["note"], "pattern": pat, "pattern_type": "stix",
+                     "valid_from": r["first"], "confidence": {"high": 85, "medium": 50, "low": 15}[r["confidence"]]})
+    return {"type": "bundle", "id": f"bundle--{uuid.uuid5(ns, json.dumps([r['value'] for r in rows]))}", "objects": objs}
+
+
+def analyse(case, store) -> dict:
+    from .detections import detect
+    events = store.all()
+    if not events:
+        raise SystemExit("No events. Add evidence first, or check that the evidence kind is right.")
+    findings = detect(events, case)
+    cov = store.coverage()
+    ex = exfiltration(events, findings, case)
+    result = {"findings": [f.as_dict() for f in findings], "entry_points": entry_points(events, findings, case),
+              "exfiltration": ex, "iocs": iocs(events, findings, ex, case), "coverage": cov,
+              "gaps": gaps(events, findings, cov, case), "event_count": len(events)}
+    (case.root / "analysis.json").write_text(json.dumps(result, indent=2))
+    (case.out / "iocs.csv").write_text(iocs_csv(result["iocs"]))
+    (case.out / "iocs.stix.json").write_text(json.dumps(iocs_stix(result["iocs"], case), indent=2))
+    case.log("analysed", events=len(events), findings=len(findings))
+    return result
