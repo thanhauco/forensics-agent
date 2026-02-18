@@ -1,0 +1,17 @@
+type,value,confidence,first_seen_utc,last_seen_utc,action,note,findings,events
+cloud_key,AKIAEXAMPLEOLD000001,high,2026-11-14T06:10:00.000Z,2026-11-14T06:29:56.000Z,Deactivate and review use,Access key used from an attacker address,cloud,ev-7decf38f94 ev-3f5827a391 ev-26a8607a59 ev-270851ca11 ev-29822eac91
+cloud_key,AKIAEXAMPLENEW000002,high,2026-11-14T06:15:00.000Z,2026-11-14T06:15:00.000Z,Deactivate and review use,Cloud access key created,F18,ev-26a8607a59
+file,C:\ProgramData\fin.7z,high,2026-11-14T19:32:00.000Z,2026-11-14T20:03:00.000Z,Hunt on all hosts,Data archived with a compression tool,F20 F21,ev-cef2ae8497 ev-a3b0b00676
+ip,203.0.113.45,high,2026-11-14T02:10:00.000Z,2026-11-14T06:20:16.000Z,Block and hunt; check first for shared hosting,Password guessing followed by a successful login,F02 F18 F19 exfil,ev-1fd7a38bc8 ev-2971f9ff6e ev-e76017f0b4 ev-6459a62633 ev-038ac5b458
+used_account,svc-backup,high,2026-11-14T02:41:12.000Z,2026-11-14T03:26:00.000Z,"Reset credentials, end sessions, review use",Existing account used in attacker activity,F02 F05 F06 F08,ev-939b27e10b ev-a3e0b4feea ev-73b10bf28f
+used_account,adm-hale,high,2026-11-14T04:06:00.000Z,2026-11-15T02:49:00.000Z,"Reset credentials, end sessions, review use",Existing account used in attacker activity,F10 F12 F16 F17 F21 F22 F30,ev-372d9802b7 ev-a8d30ce95d ev-9dd80eb388 ev-8460cdc87c ev-a3b0b00676
+account,helpdesk2,medium,2026-11-14T04:19:00.000Z,2026-11-14T04:19:00.000Z,Disable and review use,Local or domain account created,F11,ev-b336427bd4
+file,C:\Windows\Temp\d.bin,medium,2026-11-14T03:26:00.000Z,2026-11-14T03:26:00.000Z,Hunt on all hosts,LSASS memory dumped,F08,ev-73b10bf28f
+file,C:\PerfLogs\n,medium,2026-11-14T04:06:00.000Z,2026-11-14T04:06:00.000Z,Hunt on all hosts,Active Directory database copied,F10,ev-372d9802b7
+file,C:\ProgramData\AnyDesk\AnyDesk.exe,medium,2026-11-14T04:31:00.000Z,2026-11-14T04:31:00.000Z,Hunt on all hosts,Remote access tool present,F14,ev-f521ffc4fb
+file,C:\ProgramData\7z.exe,medium,2026-11-14T19:32:00.000Z,2026-11-14T19:32:00.000Z,Hunt on all hosts,Data archived with a compression tool,F20,ev-cef2ae8497
+file,C:\ProgramData\rclone.exe,medium,2026-11-14T20:03:00.000Z,2026-11-14T20:03:00.000Z,Hunt on all hosts,File transfer tool often used for exfiltration,F21,ev-a3b0b00676
+file,/tmp/upd,medium,2026-11-15T02:31:00.000Z,2026-11-15T02:31:00.000Z,Hunt on all hosts,Unusual binary run against ESXi datastores,F28,ev-278d83c50c
+ip,198.51.100.77,medium,2026-11-14T20:05:00.000Z,2026-11-14T20:49:00.000Z,Block and hunt; check first for shared hosting,Destination of a suspected data transfer,exfil,ev-05d411952c ev-38b0162e03 ev-0ff69cd798 ev-1fab8a20fb ev-1013c3bcf2
+used_account,backup-sync,medium,2026-11-14T06:15:00.000Z,2026-11-14T06:15:00.000Z,"Reset credentials, end sessions, review use",Existing account used in attacker activity,F18,ev-26a8607a59
+ip,192.0.2.200,low,2026-11-12T00:00:00.000Z,2026-11-13T15:23:00.000Z,Block and hunt; check first for shared hosting,"Password guessing, no success seen",F01,ev-9a53f0ea28 ev-84994e51af ev-4a69f4ae9d ev-d67ab9fee1 ev-f0724b60c7
