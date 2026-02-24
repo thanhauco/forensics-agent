@@ -240,6 +240,118 @@ def fortigate(path, item):
 
 
 # --- Cloud -----------------------------------------------------------------------
+def gcp_audit(path, item):
+    """GCP Cloud Audit Logs (JSON array, {"entries": [...]}, or JSONL)."""
+    for n, d in enumerate(_json_records(path, "entries", "items"), 1):
+        proto = d.get("protoPayload") or {}
+        auth = proto.get("authenticationInfo") or {}
+        req_meta = proto.get("requestMetadata") or {}
+        method = proto.get("methodName") or d.get("logName", "")
+        status = proto.get("status") or {}
+        err = status.get("message") or (str(status.get("code")) if status.get("code") else "")
+        ts_raw = d.get("timestamp") or d.get("receiveTimestamp")
+        if not ts_raw:
+            continue
+        user = auth.get("principalEmail") or auth.get("serviceAccountKeyName") or ""
+        src_ip = clean_ip(req_meta.get("callerIp"))
+        resource = (d.get("resource") or {}).get("labels") or {}
+        params = proto.get("request") or {}
+        etype = "cloud_api"
+        low = method.lower()
+        if "login" in low or "sign" in low:
+            etype = "auth_failure" if err else "auth_success"
+        yield Event(
+            ts=iso(ts_raw), host=resource.get("project_id") or item["host"], kind="gcp", type=etype,
+            evidence=item["id"], record=n, user=user, src_ip=src_ip, code=method,
+            message=f"{method}{' FAILED ' + err if err else ''} {json.dumps(params)[:600]}",
+            raw=json.dumps(d),
+            extra={"error": err, "agent": req_meta.get("callerSuppliedUserAgent", ""),
+                   "resource": proto.get("resourceName", "")},
+        ).finish()
+
+
+def paloalto(path, item):
+    """Palo Alto PAN-OS traffic, threat, or system CSV logs."""
+    default = parse_tz(item["tz"])
+    with _open(path) as f:
+        reader = csv.reader(f)
+        for n, row in enumerate(reader, 1):
+            if not row or len(row) < 10:
+                continue
+            # Skip optional header row
+            if n == 1 and row[0].strip().lower() in ("domain", "receive time", "future_use"):
+                continue
+            # Standard PAN-OS CSV columns: 1=receive_time, 3=type, 4=subtype, 6=generated_time,
+            # 7=src, 8=dst, 12=src_user, 14=app, 28/29/30=action/bytes
+            log_type = row[3].strip().upper() if len(row) > 3 else ""
+            if log_type not in ("TRAFFIC", "THREAT", "SYSTEM", "CONFIG", "GLOBALPROTECT"):
+                # Support dict-style CSV exported with fewer columns via fallback skip
+                continue
+            ts_raw = (row[6] if len(row) > 6 and row[6].strip() else row[1]).strip()
+            if not ts_raw:
+                continue
+            ts = iso(ts_raw.replace("/", "-").replace(" ", "T"), default)
+            subtype = row[4].strip().lower() if len(row) > 4 else ""
+            src = clean_ip(row[7]) if len(row) > 7 else ""
+            dst = clean_ip(row[8]) if len(row) > 8 else ""
+            user = row[12].strip() if len(row) > 12 else ""
+            app = row[14].strip() if len(row) > 14 else ""
+            action = row[30].strip().lower() if len(row) > 30 else ""
+            bytes_out = 0
+            if len(row) > 32 and row[32].strip().isdigit():
+                bytes_out = int(row[32].strip())
+            elif len(row) > 31 and row[31].strip().isdigit():
+                bytes_out = int(row[31].strip())
+            etype = "firewall_event"
+            if log_type == "TRAFFIC":
+                etype = "network"
+            elif log_type == "CONFIG":
+                etype = "firewall_config"
+            elif log_type == "GLOBALPROTECT":
+                if "login" in subtype or "auth" in subtype:
+                    etype = "auth_failure" if "fail" in action or "deny" in action else "auth_success"
+            elif log_type == "THREAT":
+                etype = "malware_detected" if subtype in ("virus", "spyware", "vulnerability") else "firewall_event"
+            msg = " ".join(x for x in (log_type, subtype, action, app, row[32] if log_type != "TRAFFIC" and len(row) > 32 else "") if x)
+            yield Event(
+                ts=ts, host=item["host"], kind="firewall", type=etype, evidence=item["id"], record=n,
+                user=user.split("\\")[-1], src_ip=src, dst_ip=dst, code=f"{log_type}/{subtype}",
+                bytes_out=bytes_out, message=msg[:1500], raw=",".join(row),
+                extra={"subtype": subtype, "action": action, "app": app},
+            ).finish()
+
+
+WEB_LOG = re.compile(
+    r'^(?P<ip>\S+)\s+\S+\s+(?P<user>\S+)\s+\[(?P<ts>[^\]]+)\]\s+'
+    r'"(?P<method>[A-Z]+)\s+(?P<path>\S+)(?:\s+HTTP/[\d.]+)?"\s+'
+    r'(?P<status>\d{3})\s+(?P<bytes>\d+|-)(?:\s+"(?P<ref>[^"]*)"\s+"(?P<ua>[^"]*)")?'
+)
+
+
+def web_access(path, item):
+    """Apache or Nginx combined/common HTTP access logs."""
+    default = parse_tz(item["tz"])
+    with _open(path) as f:
+        for n, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            m = WEB_LOG.match(line)
+            if not m:
+                continue
+            dt = datetime.strptime(m["ts"], "%d/%b/%Y:%H:%M:%S %z") if ("+" in m["ts"] or " -" in m["ts"]) \
+                else datetime.strptime(m["ts"], "%d/%b/%Y:%H:%M:%S").replace(tzinfo=default)
+            status = m["status"]
+            size_b = int(m["bytes"]) if m["bytes"].isdigit() else 0
+            user = "" if m["user"] == "-" else m["user"]
+            req = f"{m['method']} {m['path']} -> {status}"
+            yield Event(
+                ts=utc(dt), host=item["host"], kind="web", type="http_request", evidence=item["id"], record=n,
+                user=user, src_ip=clean_ip(m["ip"]), code=status, bytes_out=size_b,
+                message=req[:1500], command=m["path"][:1000], raw=line,
+                extra={"method": m["method"], "path": m["path"], "status": status,
+                       "referer": m["ref"] or "", "user_agent": m["ua"] or ""},
+            ).finish()
+
+
 def cloudtrail(path, item):
     for n, d in enumerate(_json_records(path, "Records"), 1):
         ident, name = d.get("userIdentity") or {}, d.get("eventName", "")
@@ -315,7 +427,8 @@ def timeline(path, item):
             raw=json.dumps(d), extra={"sha256": d.get("sha256_hash") or ""}).finish()
 
 
-PARSERS = {"windows": windows, "linux": syslog, "esxi": syslog, "fortigate": fortigate, "cloudtrail": cloudtrail,
+PARSERS = {"windows": windows, "linux": syslog, "esxi": syslog, "fortigate": fortigate, "paloalto": paloalto,
+           "web_access": web_access, "cloudtrail": cloudtrail, "gcp_audit": gcp_audit,
            "entra_signin": entra_signin, "azure_activity": azure_activity, "m365_audit": m365_audit,
            "timeline": timeline}
 # Kept, hashed and listed in the report, but not parsed into events.
