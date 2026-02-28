@@ -6,12 +6,15 @@ as T1562.* or T1070.001, which ATT&CK has since revoked.
 from __future__ import annotations
 
 import base64
+import json
+import math
 import re
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 
-from .net import is_external
+from .net import is_external, known_good
 from .parsers import Event
 
 ORDER = ["Initial Access", "Execution", "Persistence", "Privilege Escalation", "Defense Impairment", "Stealth",
@@ -94,6 +97,13 @@ TEXT_RULES = [
      ("disk_artifact", "file_created"),
      # Only folders that should not hold scripts; every PHP file on a web server would be noise.
      r"(inetpub\\wwwroot|/var/www|htdocs)\S*(upload|tmp|temp|cache|images?|aspnet_client)\S*\.(aspx?|php|jspx?|ashx)\b"),
+    ("web-shell-exec", "Suspicious web shell or command execution request", "Initial Access", "T1190", "high",
+     ("http_request",),
+     r"(cmd=|exec=|shell=|system\(|passthru\(|/bin/(?:ba)?sh|\bpowershell\b|whoami|cat\s+/etc/passwd|certutil)"
+     r"|\.(?:php|aspx?|jsp)\?(?:cmd|c|e|exec|x)="),
+    ("web-exploit-probe", "Web path traversal, SQLi, or JNDI exploit probe", "Initial Access", "T1190", "medium",
+     ("http_request",),
+     r"\.\./\.\.|%2e%2e%2f|\$\{jndi:|union\+select|union%20select|/wp-login\.php|/owa/auth/|/\.env\b"),
 ]
 TEXT_RULES = [(*r[:6], re.compile(r[6], re.I | re.S)) for r in TEXT_RULES]
 
@@ -127,7 +137,125 @@ API_RULES = {  # API or operation name -> rule. Matched without case.
         ("storage-keys", "Storage account keys listed", "Credential Access", "T1552", "medium"),
     "new-inboxrule": ("inbox-rule", "Mailbox rule created", "Collection", "T1114.003", "medium"),
     "set-inboxrule": ("inbox-rule", "Mailbox rule created", "Collection", "T1114.003", "medium"),
+    # GCP Cloud Audit Logs
+    "google.logging.v2.configservicev2.deletesink":
+        ("cloud-log-off", "Cloud audit logging stopped", "Defense Impairment", "T1685.002", "high"),
+    "google.logging.v2.configservicev2.updatesink":
+        ("cloud-log-off", "Cloud audit logging altered", "Defense Impairment", "T1685.002", "high"),
+    "google.iam.admin.v1.createserviceaccountkey":
+        ("cloud-key", "Cloud access key created", "Persistence", "T1098.001", "high"),
+    "google.iam.admin.v1.createserviceaccount":
+        ("cloud-user", "Cloud account created", "Persistence", "T1136.003", "medium"),
+    "setiampolicy": ("cloud-priv", "Cloud permissions raised", "Privilege Escalation", "T1098", "medium"),
+    "compute.snapshots.delete": ("cloud-backup-del", "Cloud snapshots or backups deleted", "Impact", "T1490", "high"),
+    "storage.buckets.delete": ("cloud-backup-del", "Cloud storage bucket deleted", "Impact", "T1490", "high"),
 }
+
+
+def load_custom_rules(path: str | Path) -> list[tuple]:
+    """Load custom detection rules from a JSON file.
+
+    Each rule object requires: rule, title, tactic, technique, severity, types, pattern.
+    """
+    data = json.loads(Path(path).read_text())
+    if isinstance(data, dict):
+        data = data.get("rules", [])
+    if not isinstance(data, list):
+        raise ValueError("Custom rules file must be a JSON array or {'rules': [...]}")
+    loaded = []
+    for i, r in enumerate(data):
+        for k in ("rule", "title", "tactic", "technique", "severity", "types", "pattern"):
+            if k not in r:
+                raise ValueError(f"Custom rule {i} is missing required key {k!r}")
+        if r["tactic"] not in ORDER:
+            raise ValueError(f"Custom rule {r['rule']!r}: unknown tactic {r['tactic']!r}")
+        if r["severity"] not in ("high", "medium", "low"):
+            raise ValueError(f"Custom rule {r['rule']!r}: severity must be high, medium or low")
+        loaded.append((
+            str(r["rule"]), str(r["title"]), str(r["tactic"]), str(r["technique"]),
+            str(r["severity"]), tuple(r["types"]), re.compile(r["pattern"], re.I | re.S),
+        ))
+    return loaded
+
+
+def detect_beacons(events: list[Event], case, min_count: int = 8, max_cv: float = 0.20,
+                   min_interval: float = 20.0, max_interval: float = 7200.0) -> list[dict]:
+    """Identify periodic outbound connections to external destinations (possible C2 beaconing).
+
+    Uses the coefficient of variation (std / mean) of inter-arrival times between consecutive
+    connections from the same internal host to the same external destination.
+    Known-good destinations are excluded.
+    """
+    flows: dict[tuple[str, str], list[Event]] = defaultdict(list)
+    for e in events:
+        if (e.type == "network" and e.src_ip and e.dst_ip
+                and not is_external(e.src_ip, case)
+                and is_external(e.dst_ip, case)
+                and not known_good(e.dst_ip, case)):
+            flows[(e.src_ip, e.dst_ip)].append(e)
+
+    beacons = []
+    for (src, dst), evs in flows.items():
+        if len(evs) < min_count:
+            continue
+        evs_sorted = sorted(evs, key=lambda e: e.ts)
+        deltas = [(ts(b) - ts(a)).total_seconds() for a, b in zip(evs_sorted, evs_sorted[1:])]
+        deltas = [d for d in deltas if d > 0]
+        if len(deltas) < min_count - 1:
+            continue
+        mean = sum(deltas) / len(deltas)
+        if not (min_interval <= mean <= max_interval):
+            continue
+        variance = sum((d - mean) ** 2 for d in deltas) / len(deltas)
+        cv = math.sqrt(variance) / mean if mean else 1.0
+        if cv <= max_cv:
+            beacons.append({
+                "src_ip": src,
+                "dst_ip": dst,
+                "count": len(evs_sorted),
+                "mean_interval_s": round(mean, 1),
+                "jitter_cv": round(cv, 3),
+                "first": evs_sorted[0].ts,
+                "last": evs_sorted[-1].ts,
+                "bytes_total": sum(e.bytes_out for e in evs_sorted),
+                "events": [e.id for e in evs_sorted[:10]],
+            })
+    return sorted(beacons, key=lambda b: (b["jitter_cv"], -b["count"]))
+
+
+def detect_impossible_travel(events: list[Event], case, window_minutes: int = 120) -> list[dict]:
+    """Flag users authenticating successfully from two distinct external IPs in a short window."""
+    by_user: dict[str, list[Event]] = defaultdict(list)
+    for e in events:
+        if (e.type == "auth_success" and e.user and e.src_ip
+                and is_external(e.src_ip, case) and not known_good(e.src_ip, case)):
+            by_user[e.user.lower()].append(e)
+    hits = []
+    seen = set()
+    limit = timedelta(minutes=window_minutes)
+    for user, evs in by_user.items():
+        evs_sorted = sorted(evs, key=lambda e: e.ts)
+        for a, b in zip(evs_sorted, evs_sorted[1:]):
+            if a.src_ip == b.src_ip:
+                continue
+            gap = ts(b) - ts(a)
+            if gap <= limit:
+                key = (user, a.src_ip, b.src_ip)
+                if key in seen:
+                    continue
+                seen.add(key)
+                hits.append({
+                    "user": a.user,
+                    "first_ip": a.src_ip,
+                    "second_ip": b.src_ip,
+                    "first_host": a.host,
+                    "second_host": b.host,
+                    "first_time": a.ts,
+                    "second_time": b.ts,
+                    "gap_minutes": round(gap.total_seconds() / 60, 1),
+                    "events": [a.id, b.id],
+                })
+    return sorted(hits, key=lambda h: (h["first_time"], h["user"]))
 
 
 PRIVILEGED = re.compile(r"TargetUserName=[^;]*(admins|administrators|backup operators|esx)", re.I)
@@ -160,14 +288,15 @@ def _finding(meta, events: list[Event], detail="") -> Finding:
                    detail=detail or _describe(events[0]))
 
 
-def detect(events: list[Event], case) -> list[Finding]:
+def detect(events: list[Event], case, custom_rules: list[tuple] | None = None) -> list[Finding]:
     out: list[Finding] = []
     groups: dict = defaultdict(list)
+    rules = [*TEXT_RULES, *(custom_rules or [])]
     for e in events:
         text = f"{e.process} {e.command} {decode_powershell(e.command)}"
-        if e.type in ("file_created", "disk_artifact", "service_installed"):
+        if e.type in ("file_created", "disk_artifact", "service_installed", "http_request"):
             text += " " + e.message
-        for *meta, types, rx in TEXT_RULES:
+        for *meta, types, rx in rules:
             if e.type in types and rx.search(text):
                 groups[(tuple(meta), e.host)].append(e)
         if e.type in TYPE_RULES:
@@ -226,6 +355,38 @@ def detect(events: list[Event], case) -> list[Finding]:
         if len({e.extra.get("ServiceName") for e in evs}) >= 5:
             out.append(_finding(("kerberoast", "Many RC4 service tickets requested", "Credential Access",
                                  "T1558.003", "high"), evs, f"{len(evs)} RC4 tickets requested by {user}"))
+
+    # Periodic C2 beaconing to external non-known-good addresses.
+    for b in detect_beacons(events, case):
+        out.append(Finding(
+            rule="beaconing",
+            title="Periodic outbound connections (possible C2 beacon)",
+            tactic="Command and Control",
+            technique="T1071",
+            severity="medium",
+            events=b["events"],
+            first=b["first"],
+            last=b["last"],
+            hosts=[b["src_ip"]],
+            users=[],
+            detail=f"{b['count']} flows {b['src_ip']} -> {b['dst_ip']} every ~{b['mean_interval_s']}s (jitter CV {b['jitter_cv']})",
+        ))
+
+    # Impossible travel: same account logging in from multiple external IPs rapidly.
+    for h in detect_impossible_travel(events, case):
+        out.append(Finding(
+            rule="impossible-travel",
+            title="Rapid logins from distinct external addresses",
+            tactic="Initial Access",
+            technique="T1078",
+            severity="medium",
+            events=h["events"],
+            first=h["first_time"],
+            last=h["second_time"],
+            hosts=sorted({h["first_host"], h["second_host"]}),
+            users=[h["user"]],
+            detail=f"{h['user']} logged in from {h['first_ip']} and {h['second_ip']} within {h['gap_minutes']} min",
+        ))
 
     out.sort(key=lambda f: (f.first, ORDER.index(f.tactic)))
     for i, f in enumerate(out, 1):
