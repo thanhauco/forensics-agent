@@ -139,6 +139,26 @@ def build(case, store, analysis, conclusions=None) -> list[tuple]:
               [[t, k, title, ", ".join(sorted({h for f in fs for h in f["hosts"]})), " ".join(f["id"] for f in fs)]
                for (t, k, title), fs in sorted(seen.items(), key=lambda x: ORDER.index(x[0][0]))]))
 
+    if analysis.get("host_scores"):
+        b += [("h1", "Host risk summary"),
+              ("table", ["Host", "Score", "Level", "Tactics", "Roles"],
+               [[h["host"], f"{h['score']}/100", h["level"], ", ".join(h["tactics"][:4]), ", ".join(h["roles"])]
+                for h in analysis["host_scores"]])]
+
+    if analysis.get("beacons"):
+        b += [("h1", "Beaconing candidates"),
+              ("para", "Periodic outbound connections to non-known-good external addresses (possible C2)."),
+              ("table", ["From", "To", "Flows", "Interval", "Jitter CV", "First"],
+               [[x["src_ip"], defang(x["dst_ip"]), str(x["count"]), f"{x['mean_interval_s']}s",
+                 str(x["jitter_cv"]), x["first"]] for x in analysis["beacons"]])]
+
+    graph = analysis.get("attack_graph") or {}
+    if graph.get("paths"):
+        b += [("h1", "Attack paths"),
+              ("para", "Shortest cited paths connecting entry candidates to impact or exfiltration nodes."),
+              ("list", [" -> ".join(f"{s['src']} ({s['label']})" for s in p["steps"]) + f" -> {p['to']}"
+                        for p in graph["paths"][:6]])]
+
     b += [("h1", "Indicators of compromise"),
           ("para", "Defanged here. Machine-readable copies are in iocs.csv and iocs.stix.json. Check each address for shared hosting before blocking it."),
           ("table", ["Type", "Value", "Confidence", "First seen", "Action"],
@@ -284,11 +304,13 @@ def to_docx(blocks, path: Path, footer: str) -> None:
 
 
 def write(case, store, analysis) -> list[Path]:
+    from .html_report import write_html
     cp = case.root / "conclusions.json"
     c = json.loads(cp.read_text()) if cp.exists() else None
     blocks = build(case, store, analysis, c)
     md, dx = case.out / "report.md", case.out / "report.docx"
     md.write_text(to_markdown(blocks))
+    write_html(case, store, analysis, c)
     to_docx(blocks, dx, f"{case.meta['case_id']}  |  Draft, confidential")
     case.log("report_written", ai_conclusions=bool(c))
     return [md, dx]
