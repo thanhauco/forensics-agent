@@ -4,8 +4,9 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter, defaultdict
+from datetime import timedelta
 
-from .detections import decode_powershell
+from .detections import decode_powershell, ts
 
 STR, INT = {"type": "string"}, {"type": "integer"}
 EVENTS = {"type": "array", "items": STR, "description": "IDs of the events that show this, e.g. ev-1a2b3c4d5e"}
@@ -26,6 +27,16 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {}}},
     {"name": "exfiltration", "description": "Large outbound transfers and cloud object reads, including those excluded as known good.",
      "input_schema": {"type": "object", "properties": {}}},
+    {"name": "attack_paths", "description": "Shortest cited attack paths and blast radius from entry candidates to impact or exfiltration nodes.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "beaconing", "description": "Periodic outbound connections to external destinations (possible C2 beaconing) with jitter statistics.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "host_profile", "description": "Summary dossier for a single host: risk score, time range, users, findings, and event type counts.",
+     "input_schema": {"type": "object", "required": ["host"], "properties": {"host": STR}}},
+    {"name": "event_window", "description": "Events occurring within +/- minutes of a specific event ID (same host by default, or all hosts).",
+     "input_schema": {"type": "object", "required": ["id"], "properties": {
+         "id": STR, "minutes": {**INT, "description": "1 to 120, default 15"},
+         "same_host": {"type": "boolean"}, "limit": {**INT, "description": "Up to 100, default 30"}}}},
     {"name": "search_events", "description": "Search normalised events. All filters are optional and combined with AND. Times are UTC ISO 8601. Returns the total and one page.",
      "input_schema": {"type": "object", "properties": {
          "text": {**STR, "description": "Words that must all appear in the message, command, process or code"},
@@ -157,6 +168,46 @@ class Toolbox:
 
     def t_exfiltration(self):
         return self.analysis["exfiltration"]
+
+    def t_attack_paths(self):
+        g = self.analysis.get("attack_graph") or {}
+        return {"paths": g.get("paths", []), "blast_radius": g.get("blast_radius", {})}
+
+    def t_beaconing(self):
+        return {"beacons": self.analysis.get("beacons", []),
+                "impossible_travel": self.analysis.get("impossible_travel", [])}
+
+    def t_host_profile(self, host: str):
+        _, rows = self.store.search(host=host, limit=500)
+        exact = [e for e in rows if e.host.lower() == host.lower()] or rows
+        if not exact:
+            raise ValueError(f"no events for host {host}")
+        findings = [f for f in self.analysis.get("findings", []) if host in f["hosts"]]
+        score = next((h for h in self.analysis.get("host_scores", []) if h["host"].lower() == host.lower()), None)
+        return {
+            "host": exact[0].host,
+            "risk": score,
+            "events": len(exact),
+            "first": min(e.ts for e in exact),
+            "last": max(e.ts for e in exact),
+            "users": sorted({e.user for e in exact if e.user})[:30],
+            "types": dict(Counter(e.type for e in exact)),
+            "findings": [{"id": f["id"], "severity": f["severity"], "title": f["title"], "technique": f["technique"]}
+                         for f in findings],
+        }
+
+    def t_event_window(self, id: str, minutes: int = 15, same_host: bool = True, limit: int = 30):
+        anchor = self.store.get(id)
+        if not anchor:
+            raise ValueError(f"no event {id}")
+        mins = max(1, min(int(minutes), 120))
+        lim = max(1, min(int(limit), 100))
+        center = ts(anchor)
+        start = (center - timedelta(minutes=mins)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        end = (center + timedelta(minutes=mins)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        total, rows = self.store.search(host=anchor.host if same_host else "", start=start, end=end, limit=lim)
+        return {"anchor": anchor.id, "window_minutes": mins, "start": start, "end": end,
+                "total": total, "events": [_brief(e) for e in rows]}
 
     def t_search_events(self, limit=30, offset=0, **filters):
         total, rows = self.store.search(limit=max(1, min(int(limit), 100)), offset=max(0, int(offset)), **filters)
