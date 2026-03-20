@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import math
 import mmap
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -85,3 +86,33 @@ def entropy_map(path: Path, block: int = 65536) -> dict:
             "reading": "mostly readable" if share < 0.05 else
                        "partly encrypted or compressed; readable regions remain" if share < 0.95 else
                        "fully encrypted or compressed"}
+
+
+IOC_PATTERNS = [
+    ("url", re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{6,200}")),
+    ("ipv4", re.compile(rb"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")),
+    ("email", re.compile(rb"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{2,120}\.[A-Za-z]{2,10}\b")),
+    ("hash", re.compile(rb"\b(?:[A-Fa-f0-9]{64}|[A-Fa-f0-9]{40}|[A-Fa-f0-9]{32})\b")),
+    ("win_path", re.compile(rb"[A-Za-z]:\\(?:Users\\Public|Windows\\Temp|ProgramData|PerfLogs)\\[A-Za-z0-9._\\-]{2,120}")),
+    ("unix_path", re.compile(rb"/(?:tmp|var/tmp|dev/shm|scratch)/[A-Za-z0-9._/-]{2,120}")),
+]
+
+
+def extract_iocs(path: Path, limit: int = 500) -> list[dict]:
+    """Scan a binary, disk, or memory dump copy (read-only) for IOC-like ASCII strings with offsets."""
+    seen: set[tuple[str, str]] = set()
+    rows: list[dict] = []
+    if path.stat().st_size == 0:
+        return rows
+    with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        for kind, rx in IOC_PATTERNS:
+            for match in rx.finditer(m):
+                val = match.group(0).decode("ascii", errors="ignore").rstrip(".,;)")
+                key = (kind, val.lower())
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append({"type": kind, "value": val, "offset": match.start()})
+                if len(rows) >= limit:
+                    return sorted(rows, key=lambda r: (r["offset"], r["type"]))
+    return sorted(rows, key=lambda r: (r["offset"], r["type"]))
