@@ -17,7 +17,7 @@ def _analysis(case):
     return json.loads(p.read_text())
 
 
-def run_analysis(case, say=print):
+def run_analysis(case, say=print, rules_path=None):
     from .analysis import analyse
     problems, _ = case.verify()
     if problems:
@@ -28,13 +28,17 @@ def run_analysis(case, say=print):
         say(f"  {eid} {name}: {n} events" + ("   <-- nothing parsed, check the kind" if not n else ""))
     # Earlier AI conclusions may not match the new analysis.
     (case.root / "conclusions.json").unlink(missing_ok=True)
-    a = analyse(case, store)
+    a = analyse(case, store, rules_path=rules_path)
     top = a["entry_points"][0] if a["entry_points"] else None
     say(f"\n{a['event_count']} events, {len(a['findings'])} findings, {len(a['iocs'])} IOCs")
     say(f"Entry point: {top['user']} on {top['host']} from {top['src_ip']} at {top['time']} ({top['confidence']} confidence)"
         if top else "Entry point: not determined")
     say(f"Exfiltration: {a['exfiltration']['verdict']}"
         + "".join(f"\n  {t['size']} {t['from']} -> {t['to']} ({t['rating']})" for t in a["exfiltration"]["transfers"]))
+    if a.get("beacons"):
+        say(f"Beaconing candidates: {len(a['beacons'])}")
+    if a.get("impossible_travel"):
+        say(f"Rapid external login changes: {len(a['impossible_travel'])}")
     say(f"Gaps to note: {len(a['gaps'])}")
     return store, a
 
@@ -60,9 +64,41 @@ def main(argv=None):
     p.add_argument("--year", type=int, help="for syslog without a year")
     p.add_argument("--note", default="")
 
-    for name, h in (("analyze", "parse and analyse; runs entirely on this machine"), ("report", "write report.md and report.docx"),
+    p = sub.add_parser("analyze", help="parse and analyse; runs entirely on this machine")
+    p.add_argument("case")
+    p.add_argument("--rules", default=None, help="path to a JSON file of custom detection rules")
+
+    for name, h in (("report", "write report.md, report.html and report.docx"),
                     ("verify", "re-hash evidence and check the custody log")):
         sub.add_parser(name, help=h).add_argument("case")
+
+    p = sub.add_parser("search", help="search normalised events in a case")
+    p.add_argument("case")
+    p.add_argument("--text", default="")
+    p.add_argument("--host", default="")
+    p.add_argument("--user", default="")
+    p.add_argument("--ip", default="")
+    p.add_argument("--type", default="")
+    p.add_argument("--kind", default="")
+    p.add_argument("--start", default="")
+    p.add_argument("--end", default="")
+    p.add_argument("--limit", type=int, default=30)
+
+    p = sub.add_parser("pivot", help="show everywhere an IP, user, or value appears")
+    p.add_argument("case")
+    p.add_argument("value")
+
+    p = sub.add_parser("graph", help="print attack graph paths or Mermaid diagram")
+    p.add_argument("case")
+    p.add_argument("--mermaid", action="store_true")
+
+    p = sub.add_parser("diff", help="compare two analysis.json snapshots")
+    p.add_argument("old")
+    p.add_argument("new")
+
+    p = sub.add_parser("strings", help="scan a raw image or binary copy for IOC strings")
+    p.add_argument("file")
+    p.add_argument("--limit", type=int, default=200)
 
     p = sub.add_parser("investigate", help="have Claude work the case")
     p.add_argument("case")
@@ -78,6 +114,7 @@ def main(argv=None):
     p.add_argument("out")
     p = sub.add_parser("entropy", help="show which parts of a file are encrypted")
     p.add_argument("file")
+    p.add_argument("--json", action="store_true", dest="as_json")
     p = sub.add_parser("demo", help="build and analyse a made-up ransomware case")
     p.add_argument("dir")
     a = ap.parse_args(argv)
@@ -91,9 +128,22 @@ def main(argv=None):
     if a.cmd == "entropy":
         from .recover import entropy_map
         r = entropy_map(Path(a.file))
+        if a.as_json:
+            print(json.dumps(r, indent=2))
+            return
         print(f"{r['file']}: {r['random_share']:.0%} looks encrypted. {r['reading']}.")
         for x in r["regions"][:40]:
             print(f"  {x['start']:>14} - {x['end']:<14} {x['kind']}")
+        return
+    if a.cmd == "strings":
+        from .recover import extract_iocs
+        rows = extract_iocs(Path(a.file), limit=a.limit)
+        print(json.dumps(rows, indent=2))
+        return
+    if a.cmd == "diff":
+        from .analysis import diff_analyses
+        d = diff_analyses(json.loads(Path(a.old).read_text()), json.loads(Path(a.new).read_text()))
+        print(json.dumps(d, indent=2))
         return
     if a.cmd == "demo":
         from .demo import make_case
@@ -121,7 +171,28 @@ def main(argv=None):
         e = case.add_evidence(a.file, a.kind, a.host, a.tz, a.year, a.note)
         print(f"{e['id']} {e['name']}  sha256 {e['sha256']}")
     elif a.cmd == "analyze":
-        run_analysis(case)
+        run_analysis(case, rules_path=a.rules)
+    elif a.cmd == "search":
+        total, rows = Store(case.db_path).search(
+            text=a.text, host=a.host, user=a.user, ip=a.ip,
+            type=a.type, kind=a.kind, start=a.start, end=a.end, limit=a.limit,
+        )
+        print(f"{total} match(es)")
+        for e in rows:
+            print(f"  {e.ts}  {e.host:<12} {e.type:<16} {e.user:<14} {e.id}  {(e.command or e.message)[:100]}")
+    elif a.cmd == "pivot":
+        from .tools import Toolbox
+        out, bad = Toolbox(case, Store(case.db_path), _analysis(case)).call("pivot", {"value": a.value})
+        print(out)
+        sys.exit(bool(bad))
+    elif a.cmd == "graph":
+        from .graph import to_mermaid
+        an = _analysis(case)
+        g = an.get("attack_graph") or {}
+        if a.mermaid:
+            print(to_mermaid(g), end="")
+        else:
+            print(json.dumps(g, indent=2))
     elif a.cmd == "investigate":
         if not a.allow_api:
             raise SystemExit("This sends log excerpts from the case to the Claude API. Common credential formats are masked, "
