@@ -1,5 +1,9 @@
 # forensics-agent
 
+[![CI](https://github.com/thanhauco/forensics-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/thanhauco/forensics-agent/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 Works a ransomware or intrusion case from log evidence to a draft report: point of compromise, timeline,
 data exfiltration, IOCs and attacker techniques. Fixed rules do the parsing and scoring. Claude can then
 investigate on top of that with read-only tools, and every claim it makes must cite real events.
