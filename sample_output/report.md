@@ -4,7 +4,7 @@ DRAFT. Not for release until reviewed and signed by the responsible analyst.
 
 | Case | Customer | Analyst | Opened |
 |---|---|---|---|
-| IR-DEMO-001 | Example Manufacturing (fictional) | Demo Analyst | 2026-12-30 00:13:20 |
+| IR-DEMO-001 | Example Manufacturing (fictional) | Demo Analyst | 2026-12-30 09:45:09 |
 
 ## Summary
 
@@ -40,15 +40,16 @@ All times are UTC.
 | 2026-11-14 06:16:00 | aws-prod | F19 Cloud audit logging stopped: attempted but denied. StopLogging FAILED AccessDenied {"name": "org-trail"} | ev-270851ca11 |
 | 2026-11-14 19:32:00 | FS01 | F20 Data archived with a compression tool. "C:\\ProgramData\\7z.exe" a -mx1 C:\\ProgramData\\fin.7z D:\\Shares\\Finance | ev-cef2ae8497 |
 | 2026-11-14 20:03:00 | FS01 | F21 File transfer tool often used for exfiltration. C:\\ProgramData\\rclone.exe copy C:\\ProgramData\\fin.7z drop:in --transfers 8 | ev-a3b0b00676 |
-| 2026-11-15 02:12:00 | FS01 | F22 Volume shadow copies or backups deleted. vssadmin.exe delete shadows /all /quiet | ev-8cac74a96a |
-| 2026-11-15 02:20:00 | esx01 | F23 SSH or host login between internal systems. 2 login(s) from 10.20.1.15 | ev-3bbec3fc37 ev-9c5cc7c945 |
-| 2026-11-15 02:21:00 | esx01 | F24 SSH turned on for an ESXi host. info hostd[2101] [Originator@6876] Event 502 : SSH access has been enabled. | ev-afd5f63e27 |
-| 2026-11-15 02:24:00 | esx01 | F25 Endpoint protection turned off or excluded. esxcli system settings advanced set -o /User/execInstalledOnly -i 0 | ev-f86b13c964 |
-| 2026-11-15 02:27:00 | esx01 | F26 ESXi virtual machines powered off or killed. for i in $(vim-cmd vmsvc/getallvms \| awk '{print $1}'); do vim-cmd vmsvc/snapshot.removeall $i; vim-cmd vmsvc/power.off $i; done | ev-308146ef7b |
-| 2026-11-15 02:27:00 | esx01 | F27 ESXi snapshots removed. for i in $(vim-cmd vmsvc/getallvms \| awk '{print $1}'); do vim-cmd vmsvc/snapshot.removeall $i; vim-cmd vmsvc/power.off $i; done | ev-308146ef7b |
-| 2026-11-15 02:31:00 | esx01 | F28 Unusual binary run against ESXi datastores. chmod +x /tmp/upd; /tmp/upd /vmfs/volumes | ev-278d83c50c |
-| 2026-11-15 02:44:00 | esx01 | F29 Linux or ESXi log files deleted. rm -f /var/log/shell.log | ev-9e22859735 |
-| 2026-11-15 02:49:00 | FS01 | F30 Windows event log cleared. SubjectUserName=adm-hale | ev-0d9aa96261 |
+| 2026-11-14 20:05:00 | 10.20.1.15 | F22 Periodic outbound connections (possible C2 beacon). 16 flows 10.20.1.15 -> 198[.]51[.]100[.]77 every ~660.0s (jitter CV 0.0) | ev-05d411952c ev-c540199a86 |
+| 2026-11-15 02:12:00 | FS01 | F23 Volume shadow copies or backups deleted. vssadmin.exe delete shadows /all /quiet | ev-8cac74a96a |
+| 2026-11-15 02:20:00 | esx01 | F24 SSH or host login between internal systems. 2 login(s) from 10.20.1.15 | ev-3bbec3fc37 ev-9c5cc7c945 |
+| 2026-11-15 02:21:00 | esx01 | F25 SSH turned on for an ESXi host. info hostd[2101] [Originator@6876] Event 502 : SSH access has been enabled. | ev-afd5f63e27 |
+| 2026-11-15 02:24:00 | esx01 | F26 Endpoint protection turned off or excluded. esxcli system settings advanced set -o /User/execInstalledOnly -i 0 | ev-f86b13c964 |
+| 2026-11-15 02:27:00 | esx01 | F27 ESXi virtual machines powered off or killed. for i in $(vim-cmd vmsvc/getallvms \| awk '{print $1}'); do vim-cmd vmsvc/snapshot.removeall $i; vim-cmd vmsvc/power.off $i; done | ev-308146ef7b |
+| 2026-11-15 02:27:00 | esx01 | F28 ESXi snapshots removed. for i in $(vim-cmd vmsvc/getallvms \| awk '{print $1}'); do vim-cmd vmsvc/snapshot.removeall $i; vim-cmd vmsvc/power.off $i; done | ev-308146ef7b |
+| 2026-11-15 02:31:00 | esx01 | F29 Unusual binary run against ESXi datastores. chmod +x /tmp/upd; /tmp/upd /vmfs/volumes | ev-278d83c50c |
+| 2026-11-15 02:44:00 | esx01 | F30 Linux or ESXi log files deleted. rm -f /var/log/shell.log | ev-9e22859735 |
+| 2026-11-15 02:49:00 | FS01 | F31 Windows event log cleared. SubjectUserName=adm-hale | ev-0d9aa96261 |
 
 ## Entry point
 
@@ -84,25 +85,46 @@ Volume alone does not show which files left. To identify them, examine the sourc
 | Persistence | T1098.004 | SSH authorized_keys changed | web01 | F16 |
 | Persistence | T1098.001 | Cloud access key created | aws-prod | F18 |
 | Privilege Escalation | T1098.007 | Account added to a privileged group | DC01 | F12 |
-| Defense Impairment | T1685 | Endpoint protection turned off or excluded | FS01, esx01 | F06 F25 |
+| Defense Impairment | T1685 | Endpoint protection turned off or excluded | FS01, esx01 | F06 F26 |
 | Defense Impairment | T1685 | Defender real-time protection disabled | FS01 | F07 |
-| Defense Impairment | T1685.006 | Linux or ESXi log files deleted | esx01, web01 | F17 F29 |
+| Defense Impairment | T1685.006 | Linux or ESXi log files deleted | esx01, web01 | F17 F30 |
 | Defense Impairment | T1685.002 | Cloud audit logging stopped: attempted but denied | aws-prod | F19 |
-| Defense Impairment | T1685.005 | Windows event log cleared | FS01 | F30 |
+| Defense Impairment | T1685.005 | Windows event log cleared | FS01 | F31 |
 | Credential Access | T1110 | Password guessing followed by a successful login | FGT-EDGE | F02 |
 | Credential Access | T1003.001 | LSASS memory dumped | FS01 | F08 |
 | Credential Access | T1003.003 | Active Directory database copied | DC01 | F10 |
 | Discovery | T1087.002 | Domain accounts or trusts enumerated | FS01 | F04 |
 | Lateral Movement | T1021.001 | Remote Desktop between internal systems | DC01, FS01 | F03 F09 |
-| Lateral Movement | T1021.004 | SSH or host login between internal systems | esx01, web01 | F15 F23 |
-| Lateral Movement | T1021.004 | SSH turned on for an ESXi host | esx01 | F24 |
+| Lateral Movement | T1021.004 | SSH or host login between internal systems | esx01, web01 | F15 F24 |
+| Lateral Movement | T1021.004 | SSH turned on for an ESXi host | esx01 | F25 |
 | Collection | T1560.001 | Data archived with a compression tool | FS01 | F20 |
 | Command and Control | T1219 | Remote access tool present | DC01 | F14 |
+| Command and Control | T1071 | Periodic outbound connections (possible C2 beacon) | 10.20.1.15 | F22 |
 | Exfiltration | T1567.002 | File transfer tool often used for exfiltration | FS01 | F21 |
-| Impact | T1490 | Volume shadow copies or backups deleted | FS01 | F22 |
-| Impact | T1529 | ESXi virtual machines powered off or killed | esx01 | F26 |
-| Impact | T1490 | ESXi snapshots removed | esx01 | F27 |
-| Impact | T1486 | Unusual binary run against ESXi datastores | esx01 | F28 |
+| Impact | T1490 | Volume shadow copies or backups deleted | FS01 | F23 |
+| Impact | T1529 | ESXi virtual machines powered off or killed | esx01 | F27 |
+| Impact | T1490 | ESXi snapshots removed | esx01 | F28 |
+| Impact | T1486 | Unusual binary run against ESXi datastores | esx01 | F29 |
+
+## Host risk summary
+
+| Host | Score | Level | Tactics | Roles |
+|---|---|---|---|---|
+| FS01 | 100/100 | critical | Collection, Credential Access, Defense Impairment, Discovery | impact, lateral_target |
+| esx01 | 88/100 | critical | Defense Impairment, Impact, Lateral Movement | impact, lateral_target |
+| DC01 | 58/100 | high | Command and Control, Credential Access, Lateral Movement, Persistence | lateral_target |
+| web01 | 45/100 | high | Credential Access, Defense Impairment, Lateral Movement, Persistence | lateral_target |
+| 10.20.1.15 | 31/100 | medium | Command and Control | exfil_source |
+| FGT-EDGE | 25/100 | medium | Credential Access | entry_host |
+| aws-prod | 24/100 | medium | Defense Impairment, Persistence |  |
+
+## Beaconing candidates
+
+Periodic outbound connections to non-known-good external addresses (possible C2).
+
+| From | To | Flows | Interval | Jitter CV | First |
+|---|---|---|---|---|---|
+| 10.20.1.15 | 198[.]51[.]100[.]77 | 16 | 660.0s | 0.0 | 2026-11-14 20:05:00 |
 
 ## Indicators of compromise
 
@@ -114,6 +136,7 @@ Defanged here. Machine-readable copies are in iocs.csv and iocs.stix.json. Check
 | cloud key | AKIAEXAMPLENEW000002 | high | 2026-11-14 06:15:00 | Deactivate and review use |
 | file | C:\\ProgramData\\fin.7z | high | 2026-11-14 19:32:00 | Hunt on all hosts |
 | ip | 203[.]0[.]113[.]45 | high | 2026-11-14 02:10:00 | Block and hunt; check first for shared hosting |
+| ip | 198[.]51[.]100[.]77 | high | 2026-11-14 20:05:00 | Block and hunt; check first for shared hosting |
 | used account | svc-backup | high | 2026-11-14 02:41:12 | Reset credentials, end sessions, review use |
 | used account | adm-hale | high | 2026-11-14 04:06:00 | Reset credentials, end sessions, review use |
 | account | helpdesk2 | medium | 2026-11-14 04:19:00 | Disable and review use |
@@ -123,7 +146,6 @@ Defanged here. Machine-readable copies are in iocs.csv and iocs.stix.json. Check
 | file | C:\\ProgramData\\7z.exe | medium | 2026-11-14 19:32:00 | Hunt on all hosts |
 | file | C:\\ProgramData\\rclone.exe | medium | 2026-11-14 20:03:00 | Hunt on all hosts |
 | file | /tmp/upd | medium | 2026-11-15 02:31:00 | Hunt on all hosts |
-| ip | 198[.]51[.]100[.]77 | medium | 2026-11-14 20:05:00 | Block and hunt; check first for shared hosting |
 | used account | backup-sync | medium | 2026-11-14 06:15:00 | Reset credentials, end sessions, review use |
 | ip | 192[.]0[.]2[.]200 | low | 2026-11-12 00:00:00 | Block and hunt; check first for shared hosting |
 
@@ -144,19 +166,19 @@ Defanged here. Machine-readable copies are in iocs.csv and iocs.stix.json. Check
 
 - esx01 (esxi, EV005) only has records from 2026-11-15 02:20:00, after the earliest suspicious activity at 2026-11-14 02:10:00.
 - Linux or ESXi log files deleted on web01 at 2026-11-14 05:41:00 (F17): activity there may be missing from the logs.
-- Linux or ESXi log files deleted on esx01 at 2026-11-15 02:44:00 (F29): activity there may be missing from the logs.
-- Windows event log cleared on FS01 at 2026-11-15 02:49:00 (F30): activity there may be missing from the logs.
+- Linux or ESXi log files deleted on esx01 at 2026-11-15 02:44:00 (F30): activity there may be missing from the logs.
+- Windows event log cleared on FS01 at 2026-11-15 02:49:00 (F31): activity there may be missing from the logs.
 
 ## Appendix A: evidence
 
 | ID | File | Kind | Host | Added | SHA-256 |
 |---|---|---|---|---|---|
-| EV001 | fortigate.log | fortigate | FGT-EDGE | 2026-12-30 00:13:20 | 31d6ee23727f706cf847f5385c6979c42201e6bc73091bc9f07be83f9cbac78b |
-| EV002 | FS01.jsonl | windows | FS01 | 2026-12-30 00:13:20 | 0a1e6a17f758e0f13e8f0835c4a79b0b254116cb6b45f936b69e089cbeaad867 |
-| EV003 | DC01.jsonl | windows | DC01 | 2026-12-30 00:13:20 | 7655d2b096f2a88b626884a1cddd53852cb7509d072a2124bbd421c68e315951 |
-| EV004 | web01-auth.log | linux | web01 | 2026-12-30 00:13:20 | 010a2aae475a4baab9b3bc050f76122ee268b8c1164e75150344903b89399b8e |
-| EV005 | esx01.log | esxi | esx01 | 2026-12-30 00:13:20 | bc3e20ecf3def95eb8077bafc9cc8a949324474d537ce9126dd90e8f04efd018 |
-| EV006 | cloudtrail.json | cloudtrail | aws-prod | 2026-12-30 00:13:20 | 460d84ec49c6300dbc3f4335f128260f5b82073a019c52d4c7ce2689fc2edae8 |
+| EV001 | fortigate.log | fortigate | FGT-EDGE | 2026-12-30 09:45:09 | 31d6ee23727f706cf847f5385c6979c42201e6bc73091bc9f07be83f9cbac78b |
+| EV002 | FS01.jsonl | windows | FS01 | 2026-12-30 09:45:09 | 0a1e6a17f758e0f13e8f0835c4a79b0b254116cb6b45f936b69e089cbeaad867 |
+| EV003 | DC01.jsonl | windows | DC01 | 2026-12-30 09:45:09 | 7655d2b096f2a88b626884a1cddd53852cb7509d072a2124bbd421c68e315951 |
+| EV004 | web01-auth.log | linux | web01 | 2026-12-30 09:45:09 | 010a2aae475a4baab9b3bc050f76122ee268b8c1164e75150344903b89399b8e |
+| EV005 | esx01.log | esxi | esx01 | 2026-12-30 09:45:09 | bc3e20ecf3def95eb8077bafc9cc8a949324474d537ce9126dd90e8f04efd018 |
+| EV006 | cloudtrail.json | cloudtrail | aws-prod | 2026-12-30 09:45:09 | 460d84ec49c6300dbc3f4335f128260f5b82073a019c52d4c7ce2689fc2edae8 |
 
 ## Appendix B: cited events
 
@@ -186,6 +208,7 @@ Contents of each event cited above. Credentials are masked. Look up the source a
 | ev-a3b0b00676 | 2026-11-14 20:03:00 | EV002 record 27 | Event ID 4688; user adm-hale; SubjectUserName=adm-hale; NewProcessName=C:\\ProgramData\\rclone.exe; CommandLine=C:\\ProgramData\\rclone.exe copy C:\\ProgramData\\fin.7z drop:in --transfers 8 |
 | ev-05d411952c | 2026-11-14 20:05:00 | EV001 record 503 | date=2026-11-14 time=14:05:00 tz="-0600" devname="FGT-EDGE" logid="0000000013" type="traffic" subtype="forward" action="close" srcip="10.20.1.15" dstip="198.51.100.77" dstport=443 sentbyte=2900000000 rcvdbyte=58000000 app="SSL" |
 | ev-38b0162e03 | 2026-11-14 20:16:00 | EV001 record 507 | date=2026-11-14 time=14:16:00 tz="-0600" devname="FGT-EDGE" logid="0000000013" type="traffic" subtype="forward" action="close" srcip="10.20.1.15" dstip="198.51.100.77" dstport=443 sentbyte=2901000000 rcvdbyte=58020000 app="SSL" |
+| ev-c540199a86 | 2026-11-14 21:44:00 | EV001 record 516 | date=2026-11-14 time=15:44:00 tz="-0600" devname="FGT-EDGE" logid="0000000013" type="traffic" subtype="forward" action="close" srcip="10.20.1.15" dstip="198.51.100.77" dstport=443 sentbyte=2909000000 rcvdbyte=58180000 app="SSL" |
 | ev-8cac74a96a | 2026-11-15 02:12:00 | EV002 record 28 | Event ID 4688; user adm-hale; SubjectUserName=adm-hale; NewProcessName=C:\\Windows\\System32\\cmd.exe; CommandLine=vssadmin.exe delete shadows /all /quiet |
 | ev-3bbec3fc37 | 2026-11-15 02:20:00 | EV005 record 1 | 2026-11-15T02:20:00.000Z In(14) Hostd[2100]: info hostd[2101] [Originator@6876] Event 501 : User root@10.20.1.15 logged in as VMware-client |
 | ev-afd5f63e27 | 2026-11-15 02:21:00 | EV005 record 2 | 2026-11-15T02:21:00.000Z In(14) Hostd[2100]: info hostd[2101] [Originator@6876] Event 502 : SSH access has been enabled. |

@@ -1,0 +1,422 @@
+{
+  "nodes": [
+    {
+      "id": "s3://example-hr-archive",
+      "kind": "cloud_source",
+      "severity": "high",
+      "findings": [],
+      "roles": [
+        "exfil_source"
+      ]
+    },
+    {
+      "id": "198.51.100.77",
+      "kind": "external_ip",
+      "severity": "high",
+      "findings": [],
+      "roles": [
+        "c2",
+        "exfil_target"
+      ]
+    },
+    {
+      "id": "203.0.113.45",
+      "kind": "external_ip",
+      "severity": "high",
+      "findings": [],
+      "roles": [
+        "entry",
+        "exfil_target"
+      ]
+    },
+    {
+      "id": "10.20.1.15",
+      "kind": "host",
+      "severity": "high",
+      "findings": [
+        "F22"
+      ],
+      "roles": [
+        "exfil_source"
+      ]
+    },
+    {
+      "id": "DC01",
+      "kind": "host",
+      "severity": "high",
+      "findings": [
+        "F09",
+        "F10",
+        "F11",
+        "F12",
+        "F13",
+        "F14"
+      ],
+      "roles": [
+        "lateral_target"
+      ]
+    },
+    {
+      "id": "FGT-EDGE",
+      "kind": "host",
+      "severity": "high",
+      "findings": [
+        "F02"
+      ],
+      "roles": [
+        "entry_host"
+      ]
+    },
+    {
+      "id": "FS01",
+      "kind": "host",
+      "severity": "high",
+      "findings": [
+        "F03",
+        "F04",
+        "F05",
+        "F06",
+        "F07",
+        "F08",
+        "F20",
+        "F21",
+        "F23",
+        "F31"
+      ],
+      "roles": [
+        "impact",
+        "lateral_target"
+      ]
+    },
+    {
+      "id": "aws-prod",
+      "kind": "host",
+      "severity": "high",
+      "findings": [
+        "F18",
+        "F19"
+      ],
+      "roles": []
+    },
+    {
+      "id": "esx01",
+      "kind": "host",
+      "severity": "high",
+      "findings": [
+        "F24",
+        "F25",
+        "F26",
+        "F27",
+        "F28",
+        "F29",
+        "F30"
+      ],
+      "roles": [
+        "impact",
+        "lateral_target"
+      ]
+    },
+    {
+      "id": "web01",
+      "kind": "host",
+      "severity": "high",
+      "findings": [
+        "F01",
+        "F15",
+        "F16",
+        "F17"
+      ],
+      "roles": [
+        "lateral_target"
+      ]
+    },
+    {
+      "id": "10.99.0.23",
+      "kind": "internal_ip",
+      "severity": "medium",
+      "findings": [],
+      "roles": []
+    }
+  ],
+  "edges": [
+    {
+      "src": "203.0.113.45",
+      "dst": "FGT-EDGE",
+      "kind": "external_access",
+      "label": "0101039426",
+      "first": "2026-11-14T02:10:00.000Z",
+      "last": "2026-11-14T02:41:12.000Z",
+      "count": 49,
+      "events": [
+        "ev-1fd7a38bc8",
+        "ev-2971f9ff6e",
+        "ev-e76017f0b4",
+        "ev-6459a62633",
+        "ev-038ac5b458"
+      ]
+    },
+    {
+      "src": "203.0.113.45",
+      "dst": "FGT-EDGE",
+      "kind": "initial_access",
+      "label": "login (svc-backup)",
+      "first": "2026-11-14T02:41:12.000Z",
+      "last": "2026-11-14T02:41:12.000Z",
+      "count": 1,
+      "events": [
+        "ev-939b27e10b",
+        "ev-a3e0b4feea"
+      ]
+    },
+    {
+      "src": "10.99.0.23",
+      "dst": "FS01",
+      "kind": "lateral_movement",
+      "label": "T1021.001 (svc-backup)",
+      "first": "2026-11-14T02:58:30.000Z",
+      "last": "2026-11-14T02:58:30.000Z",
+      "count": 1,
+      "events": [
+        "ev-95894a0282"
+      ]
+    },
+    {
+      "src": "10.20.1.15",
+      "dst": "DC01",
+      "kind": "lateral_movement",
+      "label": "T1021.001 (adm-hale)",
+      "first": "2026-11-14T03:52:00.000Z",
+      "last": "2026-11-14T03:52:00.000Z",
+      "count": 1,
+      "events": [
+        "ev-61af629995"
+      ]
+    },
+    {
+      "src": "10.20.1.15",
+      "dst": "web01",
+      "kind": "lateral_movement",
+      "label": "T1021.004 (adm-hale)",
+      "first": "2026-11-14T05:14:00.000Z",
+      "last": "2026-11-14T05:14:00.000Z",
+      "count": 1,
+      "events": [
+        "ev-1af2f2b4ff"
+      ]
+    },
+    {
+      "src": "203.0.113.45",
+      "dst": "aws-prod",
+      "kind": "cloud_access",
+      "label": "CreateAccessKey",
+      "first": "2026-11-14T06:15:00.000Z",
+      "last": "2026-11-14T06:15:00.000Z",
+      "count": 1,
+      "events": [
+        "ev-26a8607a59"
+      ]
+    },
+    {
+      "src": "s3://example-hr-archive",
+      "dst": "203.0.113.45",
+      "kind": "exfiltration",
+      "label": "exfil 3.1 GB",
+      "first": "2026-11-14T06:20:00.000Z",
+      "last": "2026-11-14T06:20:00.000Z",
+      "count": 1,
+      "events": [
+        "ev-29822eac91",
+        "ev-29ba27a3c7",
+        "ev-d65697b497"
+      ]
+    },
+    {
+      "src": "10.20.1.15",
+      "dst": "198.51.100.77",
+      "kind": "beaconing",
+      "label": "beacon C2",
+      "first": "2026-11-14T20:05:00.000Z",
+      "last": "2026-11-14T20:05:00.000Z",
+      "count": 1,
+      "events": [
+        "ev-05d411952c",
+        "ev-38b0162e03",
+        "ev-0ff69cd798"
+      ]
+    },
+    {
+      "src": "10.20.1.15",
+      "dst": "198.51.100.77",
+      "kind": "exfiltration",
+      "label": "exfil 46.5 GB",
+      "first": "2026-11-14T20:05:00.000Z",
+      "last": "2026-11-14T20:05:00.000Z",
+      "count": 1,
+      "events": [
+        "ev-05d411952c",
+        "ev-38b0162e03",
+        "ev-0ff69cd798"
+      ]
+    },
+    {
+      "src": "10.20.1.15",
+      "dst": "esx01",
+      "kind": "lateral_movement",
+      "label": "T1021.004 (root)",
+      "first": "2026-11-15T02:20:00.000Z",
+      "last": "2026-11-15T02:22:00.000Z",
+      "count": 2,
+      "events": [
+        "ev-3bbec3fc37",
+        "ev-9c5cc7c945"
+      ]
+    }
+  ],
+  "paths": [],
+  "blast_radius": {
+    "203.0.113.45": {
+      "count": 2,
+      "nodes": [
+        "FGT-EDGE",
+        "aws-prod"
+      ]
+    }
+  },
+  "host_scores": [
+    {
+      "host": "FS01",
+      "score": 100,
+      "level": "critical",
+      "findings_count": 10,
+      "tactics": [
+        "Collection",
+        "Credential Access",
+        "Defense Impairment",
+        "Discovery",
+        "Execution",
+        "Exfiltration",
+        "Impact",
+        "Lateral Movement"
+      ],
+      "roles": [
+        "impact",
+        "lateral_target"
+      ],
+      "reasons": [
+        "7 high / 2 medium findings",
+        "8 ATT&CK tactic(s): Collection, Credential Access, Defense Impairment, Discovery, Execution",
+        "roles: impact, lateral_target"
+      ]
+    },
+    {
+      "host": "esx01",
+      "score": 88,
+      "level": "critical",
+      "findings_count": 7,
+      "tactics": [
+        "Defense Impairment",
+        "Impact",
+        "Lateral Movement"
+      ],
+      "roles": [
+        "impact",
+        "lateral_target"
+      ],
+      "reasons": [
+        "5 high / 2 medium findings",
+        "3 ATT&CK tactic(s): Defense Impairment, Impact, Lateral Movement",
+        "roles: impact, lateral_target"
+      ]
+    },
+    {
+      "host": "DC01",
+      "score": 58,
+      "level": "high",
+      "findings_count": 6,
+      "tactics": [
+        "Command and Control",
+        "Credential Access",
+        "Lateral Movement",
+        "Persistence",
+        "Privilege Escalation"
+      ],
+      "roles": [
+        "lateral_target"
+      ],
+      "reasons": [
+        "2 high / 3 medium findings",
+        "5 ATT&CK tactic(s): Command and Control, Credential Access, Lateral Movement, Persistence, Privilege Escalation",
+        "roles: lateral_target"
+      ]
+    },
+    {
+      "host": "web01",
+      "score": 45,
+      "level": "high",
+      "findings_count": 4,
+      "tactics": [
+        "Credential Access",
+        "Defense Impairment",
+        "Lateral Movement",
+        "Persistence"
+      ],
+      "roles": [
+        "lateral_target"
+      ],
+      "reasons": [
+        "2 high / 1 medium findings",
+        "4 ATT&CK tactic(s): Credential Access, Defense Impairment, Lateral Movement, Persistence",
+        "roles: lateral_target"
+      ]
+    },
+    {
+      "host": "10.20.1.15",
+      "score": 31,
+      "level": "medium",
+      "findings_count": 1,
+      "tactics": [
+        "Command and Control"
+      ],
+      "roles": [
+        "exfil_source"
+      ],
+      "reasons": [
+        "0 high / 1 medium findings",
+        "1 ATT&CK tactic(s): Command and Control",
+        "roles: exfil_source"
+      ]
+    },
+    {
+      "host": "FGT-EDGE",
+      "score": 25,
+      "level": "medium",
+      "findings_count": 1,
+      "tactics": [
+        "Credential Access"
+      ],
+      "roles": [
+        "entry_host"
+      ],
+      "reasons": [
+        "1 high / 0 medium findings",
+        "1 ATT&CK tactic(s): Credential Access",
+        "roles: entry_host"
+      ]
+    },
+    {
+      "host": "aws-prod",
+      "score": 24,
+      "level": "medium",
+      "findings_count": 2,
+      "tactics": [
+        "Defense Impairment",
+        "Persistence"
+      ],
+      "roles": [],
+      "reasons": [
+        "1 high / 1 medium findings",
+        "2 ATT&CK tactic(s): Defense Impairment, Persistence"
+      ]
+    }
+  ]
+}

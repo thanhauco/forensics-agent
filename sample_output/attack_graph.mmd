@@ -1,0 +1,22 @@
+flowchart LR
+    n_s3___example_hr_archive[("s3://example-hr-archive")]
+    n_198_51_100_77(["198.51.100.77"])
+    n_203_0_113_45(["203.0.113.45"])
+    n_10_20_1_15["10.20.1.15"]
+    n_DC01["DC01"]
+    n_FGT_EDGE["FGT-EDGE"]
+    n_FS01["FS01"]
+    n_aws_prod["aws-prod"]
+    n_esx01["esx01"]
+    n_web01["web01"]
+    n_10_99_0_23["10.99.0.23"]
+    n_203_0_113_45 -->|"0101039426"| n_FGT_EDGE
+    n_203_0_113_45 ==>|"login (svc-backup)"| n_FGT_EDGE
+    n_10_99_0_23 -->|"T1021.001 (svc-backup)"| n_FS01
+    n_10_20_1_15 -->|"T1021.001 (adm-hale)"| n_DC01
+    n_10_20_1_15 -->|"T1021.004 (adm-hale)"| n_web01
+    n_203_0_113_45 -->|"CreateAccessKey"| n_aws_prod
+    n_s3___example_hr_archive ==>|"exfil 3.1 GB"| n_203_0_113_45
+    n_10_20_1_15 -->|"beacon C2"| n_198_51_100_77
+    n_10_20_1_15 ==>|"exfil 46.5 GB"| n_198_51_100_77
+    n_10_20_1_15 -->|"T1021.004 (root)"| n_esx01
